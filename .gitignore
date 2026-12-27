@@ -14,3 +14,5 @@ target/
 help.md
 
 .env
+
+load-tests/results/
