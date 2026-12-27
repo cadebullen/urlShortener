@@ -36,8 +36,8 @@ echo "none,none" > "$OUT/placeholder.csv"
 load warmup 100 "$OUT/placeholder.csv" true 10  # let the JVM warm up; not reported
 run create 100 "$OUT/placeholder.csv" true "$DURATION"
 
-docker exec -e MYSQL_PWD="$DB_PASSWORD" scale_short_mysql mysql -uroot -N -e \
-  "SELECT CONCAT(short_code, ',', original_url) FROM urlmapping WHERE short_code IS NOT NULL ORDER BY RAND()" \
+docker exec -e MYSQL_PWD="$DB_PASSWORD" scale_short_mysql mysql -uroot -N --raw -e \
+  "SELECT CONCAT(short_code, ',\"', REPLACE(original_url, '\"', '\"\"'), '\"') FROM urlmapping WHERE short_code IS NOT NULL ORDER BY RAND()" \
   "$MYSQL_DATABASE_NAME" > "$OUT/links.csv"
 
 docker exec scale_short_redis redis-cli FLUSHALL >/dev/null
