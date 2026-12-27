@@ -14,7 +14,8 @@ public class UrlMapping{
     @Column(nullable = false, columnDefinition = "TEXT")
     private String originalUrl;
     
-    @Column(unique = true)
+    // Base62 codes are case-sensitive, but MySQL's default collation treats 'A' and 'a' as equal
+    @Column(unique = true, columnDefinition = "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
     private String shortCode;
 
     private LocalDateTime createdAt = LocalDateTime.now();
