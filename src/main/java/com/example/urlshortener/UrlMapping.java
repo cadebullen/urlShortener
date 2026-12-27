@@ -46,5 +46,17 @@ public class UrlMapping{
 
     public void setShortCode (String shortCode){
         this.shortCode = shortCode;
-    }   
+    }
+
+    public LocalDateTime getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(LocalDateTime expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    public boolean isExpired() {
+        return expiresAt != null && !expiresAt.isAfter(LocalDateTime.now());
+    }
 }

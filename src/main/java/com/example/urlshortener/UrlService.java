@@ -1,25 +1,37 @@
 package com.example.urlshortener;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
-import java.util.concurrent.TimeUnit;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
 
 @Service
 
 public class UrlService {
+    private static final Duration CACHE_TIME = Duration.ofDays(1);
+
     private final UrlRepository urlRepository;
     private final StringRedisTemplate redisTemplate;
-    private static final String BASE_URL = "http://localhost:8080/api/";
+    private final DemoSettings settings;
+    private final String baseUrl;
 
-    public UrlService(UrlRepository urlRepository, StringRedisTemplate redisTemplate) {
+    public UrlService(UrlRepository urlRepository, StringRedisTemplate redisTemplate, DemoSettings settings,
+                      @Value("${app.base-url}") String baseUrl) {
         this.urlRepository = urlRepository;
         this.redisTemplate = redisTemplate;
+        this.settings = settings;
+        this.baseUrl = baseUrl;
     }
 
     public UrlDto shortenUrl (String originalUrl){
         // save to database first
         UrlMapping mapping = new UrlMapping();
         mapping.setOriginalUrl(originalUrl);
+        if (settings.isEnabled()) {
+            mapping.setExpiresAt(LocalDateTime.now().plusHours(settings.getLinkLifetimeHours()));
+        }
         UrlMapping savedMapping = urlRepository.save(mapping);
 
         //convert database ID to base62
@@ -30,29 +42,48 @@ public class UrlService {
         urlRepository.save(savedMapping);
 
         // cache the mapping in Redis
-        redisTemplate.opsForValue().set(shortCode, originalUrl, 1, TimeUnit.DAYS);
+        cache(savedMapping);
 
-        return new UrlDto(shortCode, BASE_URL + shortCode);
+        return new UrlDto(savedMapping.getId(), shortCode, baseUrl + "/api/" + shortCode);
     }
 
-    public String getOriginalUrl(String shortCode){
-        String cachedUrl = redisTemplate.opsForValue().get(shortCode);
+    /** Finds a link, asking Redis first and then MySQL. Null when there is none, or it has expired. */
+    public Lookup lookUp(String shortCode){
+        long start = System.nanoTime();
+        String cachedUrl = shortCode.contains(":") ? null : redisTemplate.opsForValue().get(shortCode);
         // check Redis cache first
         if (cachedUrl != null) {
-            System.out.println("Cache Hit!");
-            return cachedUrl;
+            return new Lookup(cachedUrl, "redis", millisecondsSince(start));
         }
-
-        System.out.println("Not in cache, querying DB...");
 
         // if not in Redis, query DB
         UrlMapping mapping = urlRepository.findByShortCode(shortCode);
-        if (mapping != null) {
-            // cache in Redis for future requests
-            redisTemplate.opsForValue().set(shortCode, mapping.getOriginalUrl(), 1, TimeUnit.DAYS);
-            return mapping.getOriginalUrl();
+        if (mapping == null || mapping.isExpired()) {
+            return null;
         }
+        double milliseconds = millisecondsSince(start);
+        // cache in Redis for future requests
+        cache(mapping);
+        return new Lookup(mapping.getOriginalUrl(), "mysql", milliseconds);
+    }
 
-        return null;
+    public void dropFromCache(String shortCode) {
+        redisTemplate.delete(shortCode);
+    }
+
+    private void cache(UrlMapping mapping) {
+        Duration time = CACHE_TIME;
+        // never keep a link in Redis past its expiry
+        if (mapping.getExpiresAt() != null) {
+            Duration left = Duration.between(LocalDateTime.now(), mapping.getExpiresAt());
+            time = left.compareTo(time) < 0 ? left : time;
+        }
+        if (time.toMillis() > 0) {
+            redisTemplate.opsForValue().set(mapping.getShortCode(), mapping.getOriginalUrl(), time);
+        }
+    }
+
+    private static double millisecondsSince(long start) {
+        return Math.round((System.nanoTime() - start) / 10_000.0) / 100.0;
     }
 }
